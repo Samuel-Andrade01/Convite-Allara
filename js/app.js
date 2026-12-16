@@ -1,0 +1,307 @@
+(function () {
+  "use strict";
+
+  const festa = window.FESTA;
+  const $ = (id) => document.getElementById(id);
+  const formulario = $("formulario");
+  const listaPessoas = $("pessoas");
+
+  // ---------- Informações da festa ----------
+
+  // "2027-03-20" -> data local (sem erro de fuso horário)
+  function lerData(texto) {
+    const partes = /^(\d{4})-(\d{2})-(\d{2})$/.exec(texto || "");
+    return partes ? new Date(+partes[1], +partes[2] - 1, +partes[3]) : null;
+  }
+  const porExtenso = (data) => data.toLocaleDateString("pt-BR", { day: "numeric", month: "long" });
+
+  document.querySelectorAll("[data-festa]").forEach((el) => {
+    el.textContent = festa[el.dataset.festa];
+  });
+  $("info-local").textContent = festa.local;
+
+  const dia = lerData(festa.data);
+  if (dia) {
+    $("info-data").textContent = porExtenso(dia);
+    $("info-semana").textContent = dia.toLocaleDateString("pt-BR", { weekday: "long" });
+
+    const hoje = new Date();
+    hoje.setHours(0, 0, 0, 0);
+    const faltam = Math.round((dia - hoje) / 86400000);
+    if (faltam >= 0) {
+      $("contagem").textContent =
+        faltam === 0 ? "É hoje! 🎉" : faltam === 1 ? "É amanhã!" : "Faltam " + faltam + " dias!";
+      $("contagem").hidden = false;
+    }
+  }
+
+  if (festa.horario) $("info-horario").textContent = festa.horario.replace(":", "h").replace(/h00$/, "h");
+
+  if (festa.endereco) {
+    $("info-endereco").textContent = festa.endereco;
+    $("link-mapa").href =
+      festa.mapa ||
+      "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(festa.local + " " + festa.endereco);
+    $("link-mapa").hidden = false;
+  }
+
+  if (dia && festa.horario) {
+    const [h, m] = festa.horario.split(":").map(Number);
+    const inicio = new Date(dia);
+    inicio.setHours(h, m || 0);
+    const fim = new Date(inicio.getTime() + festa.duracaoHoras * 3600000);
+    const dois = (n) => String(n).padStart(2, "0");
+    const formato = (d) =>
+      d.getFullYear() + dois(d.getMonth() + 1) + dois(d.getDate()) + "T" + dois(d.getHours()) + dois(d.getMinutes()) + "00";
+    $("link-agenda").href =
+      "https://calendar.google.com/calendar/render?" +
+      new URLSearchParams({
+        action: "TEMPLATE",
+        text: festa.chamada.replace("Meu", "").trim() + " da " + festa.nome,
+        dates: formato(inicio) + "/" + formato(fim),
+        ctz: "America/Sao_Paulo",
+        location: festa.local + (festa.endereco ? " - " + festa.endereco : ""),
+      });
+    $("link-agenda").hidden = false;
+  }
+
+  const prazo = lerData(festa.confirmarAte);
+  if (prazo) {
+    const fimDoPrazo = new Date(prazo);
+    fimDoPrazo.setHours(23, 59, 59);
+    const encerrado = new Date() > fimDoPrazo;
+    $("prazo").textContent = encerrado
+      ? "As confirmações encerraram em " + porExtenso(prazo) + ". Fale com a família."
+      : "Confirme até " + porExtenso(prazo) + ".";
+    $("prazo").hidden = false;
+    if (encerrado) formulario.hidden = true;
+  }
+
+  if (!festa.urlPlanilha) $("aviso-teste").hidden = false;
+
+  // ---------- Presentes ----------
+
+  const presentes = festa.presentes || [];
+
+  if (presentes.length) {
+    const janela = $("presentes");
+    presentes.forEach((presente) => {
+      const item = document.createElement("li");
+      if (presente.imagem) {
+        const figura = document.createElement("img");
+        figura.src = presente.imagem;
+        figura.alt = "";
+        item.appendChild(figura);
+      }
+      const titulo = document.createElement("strong");
+      titulo.textContent = presente.titulo;
+      item.appendChild(titulo);
+      if (presente.detalhe) {
+        const detalhe = document.createElement("span");
+        detalhe.textContent = presente.detalhe;
+        item.appendChild(detalhe);
+      }
+      $("presentes-lista").appendChild(item);
+    });
+    document.querySelectorAll(".abrir-presentes").forEach((botao) => {
+      botao.hidden = false;
+      botao.addEventListener("click", () => janela.showModal());
+    });
+    janela.querySelector(".fechar").addEventListener("click", () => janela.close());
+    // tocar fora da janela também fecha
+    janela.addEventListener("click", (e) => { if (e.target === janela) janela.close(); });
+  }
+
+  // ---------- Pessoas ----------
+
+  function formatarCPF(valor) {
+    const d = valor.replace(/\D/g, "").slice(0, 11);
+    return d
+      .replace(/^(\d{3})(\d)/, "$1.$2")
+      .replace(/^(\d{3})\.(\d{3})(\d)/, "$1.$2.$3")
+      .replace(/\.(\d{3})(\d)/, ".$1-$2");
+  }
+
+  function cpfValido(valor) {
+    const d = valor.replace(/\D/g, "");
+    if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+    for (let t = 9; t < 11; t++) {
+      let soma = 0;
+      for (let i = 0; i < t; i++) soma += Number(d[i]) * (t + 1 - i);
+      if (((soma * 10) % 11) % 10 !== Number(d[t])) return false;
+    }
+    return true;
+  }
+
+  const nomeCompleto = (nome) => nome.trim().split(/\s+/).length >= 2;
+
+  function adicionarPessoa() {
+    if (listaPessoas.children.length >= festa.maxPessoas) return;
+    const cartao = $("modelo-pessoa").content.firstElementChild.cloneNode(true);
+    const campo = (nome) => cartao.querySelector('[data-campo="' + nome + '"]');
+
+    campo("cpf").addEventListener("input", (e) => { e.target.value = formatarCPF(e.target.value); });
+    campo("semDocumento").addEventListener("change", (e) => {
+      cartao.querySelector(".documentos").hidden = e.target.checked;
+    });
+    cartao.querySelector(".remover").addEventListener("click", () => {
+      cartao.remove();
+      numerar();
+      $("adicionar").focus();
+    });
+
+    listaPessoas.appendChild(cartao);
+    numerar();
+    return cartao;
+  }
+
+  function numerar() {
+    [...listaPessoas.children].forEach((cartao, i) => {
+      cartao.querySelector("h3").textContent = i === 0 ? "Seus dados" : "Acompanhante " + i;
+      cartao.querySelector(".remover").hidden = i === 0;
+      // quem preenche (primeira pessoa) é adulto e precisa de documento
+      cartao.querySelector(".marcar").hidden = i === 0 || !festa.permitirCriancaSemDocumento;
+    });
+    $("adicionar").hidden = listaPessoas.children.length >= festa.maxPessoas;
+  }
+
+  $("adicionar").addEventListener("click", () => {
+    const cartao = adicionarPessoa();
+    if (cartao) cartao.querySelector("input").focus();
+  });
+
+  const vaiOuNao = () => (formulario.querySelector('input[name="vai"]:checked') || {}).value;
+
+  formulario.addEventListener("change", (e) => {
+    if (e.target.name !== "vai") return;
+    const sim = e.target.value === "sim";
+    $("bloco-sim").hidden = !sim;
+    $("bloco-nao").hidden = sim;
+    $("bloco-fim").hidden = false;
+    $("erro").hidden = true;
+    if (sim && !listaPessoas.children.length) adicionarPessoa();
+  });
+
+  // ---------- Envio ----------
+
+  function mostrarErro(mensagem, campo) {
+    $("erro").textContent = mensagem;
+    $("erro").hidden = false;
+    if (campo) {
+      campo.setAttribute("aria-invalid", "true");
+      campo.focus();
+    }
+  }
+
+  formulario.addEventListener("input", (e) => {
+    e.target.removeAttribute("aria-invalid");
+    $("erro").hidden = true;
+  });
+
+  // Confere o formulário e devolve os dados, ou null se faltar algo
+  function coletar() {
+    const dados = { vai: vaiOuNao(), recado: $("recado").value.trim(), website: $("website").value, pessoas: [] };
+
+    if (dados.vai === "nao") {
+      const campo = $("nome-nao");
+      if (!nomeCompleto(campo.value)) return mostrarErro("Digite seu nome completo.", campo), null;
+      dados.pessoas.push({ nome: campo.value.trim() });
+      return dados;
+    }
+
+    const cpfs = new Set();
+    for (const cartao of listaPessoas.children) {
+      const campo = (nome) => cartao.querySelector('[data-campo="' + nome + '"]');
+      const quem = cartao.querySelector("h3").textContent;
+      const pessoa = { nome: campo("nome").value.trim(), semDocumento: campo("semDocumento").checked, cpf: "" };
+
+      if (!nomeCompleto(pessoa.nome)) return mostrarErro(quem + ": digite o nome completo.", campo("nome")), null;
+
+      if (!pessoa.semDocumento) {
+        pessoa.cpf = campo("cpf").value.trim();
+        if (!cpfValido(pessoa.cpf)) return mostrarErro(quem + ": confira o CPF.", campo("cpf")), null;
+        if (cpfs.has(pessoa.cpf)) return mostrarErro(quem + ": este CPF já foi usado acima.", campo("cpf")), null;
+        cpfs.add(pessoa.cpf);
+      }
+      dados.pessoas.push(pessoa);
+    }
+    return dados;
+  }
+
+  async function enviar(dados) {
+    if (!festa.urlPlanilha) return; // modo de teste
+
+    const limite = new AbortController();
+    const relogio = setTimeout(() => limite.abort(), 30000);
+    try {
+      // "text/plain" é necessário para o Google aceitar o envio de outro site
+      const resposta = await fetch(festa.urlPlanilha, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify(dados),
+        signal: limite.signal,
+      });
+      const resultado = await resposta.json();
+      if (!resultado.ok) throw new Error(resultado.erro);
+    } finally {
+      clearTimeout(relogio);
+    }
+  }
+
+  formulario.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const dados = coletar();
+    if (!dados) return;
+
+    const botao = $("enviar");
+    botao.disabled = true;
+    botao.textContent = "Enviando...";
+    try {
+      await enviar(dados);
+      mostrarSucesso(dados);
+    } catch (erro) {
+      console.error(erro);
+      mostrarErro("Não conseguimos enviar. Confira a internet e tente de novo.");
+    } finally {
+      botao.disabled = false;
+      botao.textContent = "Enviar confirmação";
+    }
+  });
+
+  function mostrarSucesso(dados) {
+    const sim = dados.vai === "sim";
+    const total = dados.pessoas.length;
+    $("sucesso-titulo").textContent = sim ? "Presença confirmada!" : "Obrigado por avisar!";
+    $("sucesso-texto").textContent =
+      (sim
+        ? (total === 1 ? "Seu nome entrou" : total + " nomes entraram") + " na lista. Até a festa!"
+        : "Vamos sentir sua falta. 💕") + (festa.urlPlanilha ? "" : " (Modo de teste: nada foi salvo.)");
+    formulario.hidden = true;
+    $("sucesso").hidden = false;
+    $("sucesso").focus();
+    $("sucesso").scrollIntoView({ block: "center" });
+    if (sim) soltarConfete();
+  }
+
+  $("outra").addEventListener("click", () => {
+    formulario.reset();
+    listaPessoas.replaceChildren();
+    ["bloco-sim", "bloco-nao", "bloco-fim", "sucesso"].forEach((id) => { $(id).hidden = true; });
+    formulario.hidden = false;
+  });
+
+  function soltarConfete() {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const cores = ["#e3a1a3", "#f8d0d0", "#fee3ba", "#b85560", "#c9d29c"];
+    for (let i = 0; i < 70; i++) {
+      const pedaco = document.createElement("i");
+      pedaco.className = "confete";
+      pedaco.style.left = Math.random() * 100 + "vw";
+      pedaco.style.background = cores[i % cores.length];
+      pedaco.style.animationDuration = 2 + Math.random() * 2 + "s";
+      pedaco.style.animationDelay = Math.random() + "s";
+      pedaco.addEventListener("animationend", () => pedaco.remove());
+      document.body.appendChild(pedaco);
+    }
+  }
+})();
