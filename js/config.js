@@ -27,5 +27,5 @@ window.FESTA = {
 
   // Cole aqui o endereço do "App da Web" da planilha (termina em /exec).
   // Enquanto estiver vazio, o site fica em MODO DE TESTE e não salva nada.
-  urlPlanilha: ""
+  urlPlanilha: "https://script.google.com/macros/s/AKfycbyQ31-hsNiDR6pDTH3SOmshH8QTmhnHQTCq0kMTO6U-psJ0MSRSHsuaD6WfawFv721V/exec"
 };
